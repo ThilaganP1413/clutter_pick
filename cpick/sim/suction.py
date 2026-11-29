@@ -39,6 +39,7 @@ class SuctionChecker:
         self.max_spread, self.max_tilt, self.min_pts = s["max_spread"], s["max_tilt_deg"], s["min_normal_pts"]
         self.half = np.array([ix / 2 - self.r, iy / 2 - self.r])   # interior shrunk by the cup radius
         self._gid = np.full(1, -1, dtype=np.int32)
+        self._groups = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)   # group 0 only; UR5e uses groups 2/3
 
     def valid_mask(self, points_map):
         """Depth-based mask: back-projected x/y inside the shrunk interior."""
@@ -46,7 +47,7 @@ class SuctionChecker:
 
     def _ray(self, data, origin, direction):
         self._gid[0] = -1
-        dist = mujoco.mj_ray(self.m, data, origin, direction, None, 1, -1, self._gid)
+        dist = mujoco.mj_ray(self.m, data, origin, direction, self._groups, 1, -1, self._gid)
         return dist, int(self._gid[0])
 
     def check(self, data, points_map, depth, u, v, K, cam_pos, object_geoms):

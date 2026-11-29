@@ -21,13 +21,14 @@ def _quat_to_mat(q):
 
 
 class CanDropper:
-    def __init__(self, model, data, cfg):
+    def __init__(self, model, data, cfg, on_reset=None):
         self.m, self.d = model, data
         self.rc, self.b = cfg["reset"], cfg["bin"]
         self.body = model.body("can").id
         j = model.joint("can_free").id
         self.qa, self.va = model.jnt_qposadr[j], model.jnt_dofadr[j]
         self.com_local = model.body_ipos[self.body].copy()   # COM in body frame
+        self.on_reset = on_reset
 
     def _spawn(self, rng):
         xr, yr = self.rc["xy_range"]
@@ -35,6 +36,8 @@ class CanDropper:
         upright = rng.random() < self.rc["p_upright"]
         q = _yaw_quat(rng.uniform(0.0, 2 * np.pi)) if upright else _random_quat(rng)
         mujoco.mj_resetData(self.m, self.d)
+        if self.on_reset is not None:
+            self.on_reset(self.d)
         self.d.qpos[self.qa:self.qa + 3] = com - _quat_to_mat(q) @ self.com_local
         self.d.qpos[self.qa + 3:self.qa + 7] = q
         mujoco.mj_forward(self.m, self.d)

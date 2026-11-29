@@ -82,7 +82,7 @@ def main():
     print(f"[5] {n_par:.1f} M params; train step (B={B}) {t_train * 1e3:.0f} ms, inference (B=1) {t_inf * 1e3:.1f} ms, "
           f"peak mem {mem}; network-limited env steps/s ~{sps:.0f}")
 
-    print("ALL CHECKS PASS" if ok else "SOME CHECKS FAILED -- paste this output")
+    print("ALL CHECKS PASS" if ok else "SOME CHECKS FAILED ")
 
 
 if __name__ == "__main__":

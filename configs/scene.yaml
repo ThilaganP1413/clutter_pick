@@ -3,7 +3,18 @@ physics:
   timestep: 0.002
 
 table:
-  size: [1.00, 1.00, 0.05]      # full extents x, y, thickness
+  size: [1.20, 1.00, 0.05]
+
+arm:
+  mjcf: assets/robots/ur5e/ur5e.xml
+  base_pos: [-0.45, 0.0, 0.0]
+  base_yaw_deg: 0.0
+  home_q: [-1.5708, -1.5708, 1.5708, -1.5708, -1.5708, 0.0]   # Menagerie 'home' keyframe; must be off-camera
+  tool:
+    length: 0.12        # flange -> cup face [m]
+    cup_len: 0.02
+    shaft_radius: 0.015
+  pregrasp: 0.10        # m back from the contact point along the approach
 
 bin:
   inner_size: [0.40, 0.30]      # inner floor extents x, y

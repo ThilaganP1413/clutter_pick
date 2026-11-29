@@ -112,7 +112,7 @@ def main():
        f"over budget {np.mean(cl > budget):.1%}" if len(cl) else "clean barrel: no cells")    
     ok = (all(13 <= d <= 19 for d in disc_px) and len(disc_px) > 0 and side_ok > 0
           and np.median(t_in) < 1.0 and max(scene_s) < 5.0)
-    print("ALL CHECKS PASS" if ok else "SOME CHECKS FAILED -- paste this output")
+    print("ALL CHECKS PASS" if ok else "SOME CHECKS FAILED ")
 
 
 if __name__ == "__main__":
