@@ -102,6 +102,9 @@ def main():
         for pose in sorted({r["pose"] for r in tried}):
             pt = [r for r in tried if r["pose"] == pose]
             print(f"      {pose:9s} {sum(r['ok'] for r in pt)}/{len(pt)}")
+        ts = [r["t_conv_contact"] for r in tried if "t_conv_contact" in r]
+        if ts:
+            print(f"      settle at contact p50/max: {np.median(ts):.2f}/{max(ts):.2f} s")
 
 
 if __name__ == "__main__":

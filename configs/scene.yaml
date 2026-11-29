@@ -19,17 +19,20 @@ arm:
     force: 19.0         # N: 10 mm cup at ~60 kPa (the M4 estimate)
     margin: 0.0         # cup contacts detected within 5 mm so adhesion can act; gap = margin -> no early push
   exec:
-    swing_s: 1.5        # home -> pre-grasp (joint space)
-    approach_s: 1.0     # pre-grasp -> contact (straight line)
+    swing_s: 1.5
+    approach_s: 1.0
     approach_wp: 20
-    press: 0.002        # command 2 mm past the surface so the cup actually presses
-    settle_s: 0.3       # suction on, seal forms
+    press: 0.002              # command 2 mm past the surface so the cup actually presses
+    converge_vel: 0.002       # rad/s: arm counts as stopped below this (servo tau = kv/kp = 0.2 s)
+    converge_window_s: 0.05
+    converge_max_s: 2.0
+    settle_s: 0.2             # suction on -> seal forms before lifting
     lift: 0.10
     lift_s: 1.0
     lift_wp: 20
-    hold_s: 1.0
-    success_rise: 0.08  # can COM must rise >= 8 cm (lift is 10 cm)
-    frame_every: 25     # sim steps per GIF frame (50 ms -> real-time GIF)
+    hold_s: 1.0               # also lets the lagging servos finish the lift (5 tau)
+    success_rise: 0.08
+    frame_every: 25
 
 bin:
   inner_size: [0.40, 0.30]      # inner floor extents x, y

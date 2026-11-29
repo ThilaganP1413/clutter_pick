@@ -1,5 +1,7 @@
 """Execute a planned suction pick with physics in the arm model: swing, approach, suction, lift, hold.
-The scene arrives as a copied can state (scenes are generated in the arm-free model). No torch."""
+The scene arrives as a copied can state (scenes are generated in the arm-free model). No torch.
+UR5e servos lag like a first-order system (tau = kv/kp = 0.2 s), so the arm is allowed to come to rest
+after the swing and at contact before the next phase starts."""
 import mujoco
 import numpy as np
 
@@ -18,12 +20,12 @@ class PickExecutor:
         self.d = mujoco.MjData(model)
         self.e, self.dt = cfg["arm"]["exec"], model.opt.timestep
         self.suction = model.actuator("suction").id
+        self.tcp = model.site("tcp").id
         self.can_b = model.body("can").id
         self.can_qa = model.jnt_qposadr[model.joint("can_free").id]
         self.cup, self.can_g = model.geom("cup").id, model.geom("can").id
         self.allowed = {frozenset((self.cup, self.can_g))}
         self.on_frame, self._k = None, 0
-        self.tcp = model.site("tcp").id
 
     def _step(self):
         mujoco.mj_step(self.m, self.d)
@@ -44,6 +46,23 @@ class PickExecutor:
                 return f"collision_{phase}"
         return None
 
+    def _converge(self, q, phase):
+        """Hold target q until the arm has stopped (velocity test, so a deliberate press into a surface
+        still counts as converged). Returns (failure reason or None, seconds taken)."""
+        e, d = self.e, self.d
+        d.ctrl[self.arm.act] = q
+        need = int(round(e["converge_window_s"] / self.dt))
+        limit = int(round(e["converge_max_s"] / self.dt))
+        calm = 0
+        for k in range(1, limit + 1):
+            self._step()
+            if self.arm.scene_contacts(d, self.allowed):
+                return f"collision_{phase}", k * self.dt
+            calm = calm + 1 if np.abs(d.qvel[self.arm.dadr]).max() < e["converge_vel"] else 0
+            if calm >= need:
+                return None, k * self.dt
+        return f"timeout_{phase}", limit * self.dt
+
     def _line(self, q0, p0, p1, a, x_t, n_wp):
         """Joint waypoints for a straight Cartesian tcp line p0 -> p1 at fixed tool orientation."""
         q = np.asarray(q0, float)
@@ -62,9 +81,23 @@ class PickExecutor:
                 return True
         return False
 
+    def _debug(self, p, p_in, a):
+        d = self.d
+        tcp = d.site_xpos[self.tcp]
+        z_tool = d.site_xmat[self.tcp].reshape(3, 3)[:, 2]
+        return {
+            "tcp_err_mm": round(float(np.linalg.norm(tcp - p_in) * 1e3), 2),
+            "tcp_short_of_surface_mm": round(float((p - tcp) @ a * 1e3), 2),
+            "tool_z_vs_approach_deg": round(float(np.degrees(np.arccos(np.clip(z_tool @ a, -1, 1)))), 2),
+            "track_err_rad": round(float(np.abs(d.ctrl[self.arm.act] - d.qpos[self.arm.qadr]).max()), 4),
+            "cup_contacts": [(self.m.geom(c.geom2 if c.geom1 == self.cup else c.geom1).name or "?",
+                              round(float(c.dist * 1e3), 2))
+                             for c in (d.contact[i] for i in range(d.ncon)) if self.cup in (c.geom1, c.geom2)],
+        }
+
     def execute(self, can_q, p, a, on_frame=None):
         """can_q: can freejoint qpos from the arm-free scene; p: contact point; a: unit approach (into surface).
-        Returns dict(ok, reason, rise_m, plan_attempts)."""
+        Returns dict(ok, reason, rise_m, plan_attempts, t_conv_swing, t_conv_contact[, debug])."""
         e, d = self.e, self.d
         self.on_frame, self._k = on_frame, 0
         plan = self.planner.plan(p, a, can_q)
@@ -77,45 +110,39 @@ class PickExecutor:
         d.ctrl[self.suction] = 0.0
         mujoco.mj_forward(self.m, d)
         z0 = d.xipos[self.can_b][2]
+        info = {"plan_attempts": plan["attempts"]}
 
         def out(ok, reason):
-            return {"ok": ok, "reason": reason, "rise_m": float(d.xipos[self.can_b][2] - z0),
-                    "plan_attempts": plan["attempts"]}
+            return {"ok": ok, "reason": reason, "rise_m": float(d.xipos[self.can_b][2] - z0), **info}
 
         x_t = plan["x_t"]
-        # 1) swing home -> pre-grasp in joint space
+        p_pre, p_in = p - self.planner.pre * a, p + e["press"] * a
+        # 1) swing home -> pre-grasp in joint space, then let the servos catch up
         r = self._follow(np.array([self.arm.home, plan["q_pre"]]), e["swing_s"], "swing")
         if r:
             return out(False, r)
-        # 2) straight approach, pressing slightly past the surface
-        p_pre, p_in = p - self.planner.pre * a, p + e["press"] * a
+        r, info["t_conv_swing"] = self._converge(plan["q_pre"], "swing")
+        if r:
+            return out(False, r)
+        # 2) straight approach, commanding a small press past the surface, then come to rest
         W = self._line(plan["q_pre"], p_pre, p_in, a, x_t, e["approach_wp"])
         if W is None:
             return out(False, "ik_approach")
         r = self._follow(W, e["approach_s"], "approach")
         if r:
             return out(False, r)
+        r, info["t_conv_contact"] = self._converge(W[-1], "contact")
+        if r:
+            return out(False, r)
+        if not self._touching():
+            res = out(False, "no_contact")
+            res["debug"] = self._debug(p, p_in, a)
+            return res
         # 3) suction on, let the seal form
         d.ctrl[self.suction] = 1.0
         r = self._follow(W[-1:].repeat(2, 0), e["settle_s"], "settle", smooth=False)
         if r:
             return out(False, r)
-        if not self._touching():
-            res = out(False, "no_contact")
-            tcp = d.site_xpos[self.tcp]
-            z_tool = d.site_xmat[self.tcp].reshape(3, 3)[:, 2]
-            res["debug"] = {
-                "tcp_err_mm": round(float(np.linalg.norm(tcp - p_in) * 1e3), 2),       # vs commanded point
-                "tcp_short_of_surface_mm": round(float((p - tcp) @ a * 1e3), 2),         # >0: stopped before p
-                "tool_z_vs_approach_deg": round(float(np.degrees(np.arccos(np.clip(z_tool @ a, -1, 1)))), 2),
-                "track_err_rad": round(float(np.abs(d.ctrl[self.arm.act] - d.qpos[self.arm.qadr]).max()), 4),
-                "cup_contacts": [(self.m.geom(c.geom2 if c.geom1 == self.cup else c.geom1).name or "?",
-                                  round(float(c.dist * 1e3), 2),
-                                  round(float(c.includemargin * 1e3), 2),       # active below this distance
-                                  int(c.efc_address) >= 0)
-                                 for c in (d.contact[i] for i in range(d.ncon)) if self.cup in (c.geom1, c.geom2)],
-            }
-            return res
         # 4) lift straight up, keeping the cup orientation
         p_up = p_in + np.array([0.0, 0.0, e["lift"]])
         L = self._line(W[-1], p_in, p_up, a, x_t, e["lift_wp"])
@@ -124,9 +151,12 @@ class PickExecutor:
         r = self._follow(L, e["lift_s"], "lift")
         if r:
             return out(False, r)
-        # 5) hold
+        # 5) hold (also lets the lagging servos complete the lift)
         r = self._follow(L[-1:].repeat(2, 0), e["hold_s"], "hold", smooth=False)
         if r:
             return out(False, r)
         rise = d.xipos[self.can_b][2] - z0
-        return out(rise >= e["success_rise"], "ok" if rise >= e["success_rise"] else "slip")
+        res = out(rise >= e["success_rise"], "ok" if rise >= e["success_rise"] else "slip")
+        if not res["ok"]:
+            res["debug"] = self._debug(p, p_in, a)
+        return res
