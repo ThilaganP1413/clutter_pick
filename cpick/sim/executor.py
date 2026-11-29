@@ -110,7 +110,9 @@ class PickExecutor:
                 "tool_z_vs_approach_deg": round(float(np.degrees(np.arccos(np.clip(z_tool @ a, -1, 1)))), 2),
                 "track_err_rad": round(float(np.abs(d.ctrl[self.arm.act] - d.qpos[self.arm.qadr]).max()), 4),
                 "cup_contacts": [(self.m.geom(c.geom2 if c.geom1 == self.cup else c.geom1).name or "?",
-                                  round(float(c.dist * 1e3), 2))
+                                  round(float(c.dist * 1e3), 2),
+                                  round(float(c.includemargin * 1e3), 2),       # active below this distance
+                                  int(c.efc_address) >= 0)
                                  for c in (d.contact[i] for i in range(d.ncon)) if self.cup in (c.geom1, c.geom2)],
             }
             return res
