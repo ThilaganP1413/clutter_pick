@@ -88,6 +88,8 @@ def main():
                     save_gif(frames, out / f"fail_{kind}_seed{s}_{res['reason']}.gif", frame_ms)
                     gif_fail = True
                 rows.append({"seed": s, "pose": info["pose"], "kind": kind, **res})
+                if "debug" in res:
+                    print(f"    seed {s} {kind}: {res['debug']}")
     env.close()
 
     print(f"{len(rows)} picks in {time.perf_counter() - t0:.0f}s (GIFs in {out})")

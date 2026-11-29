@@ -23,6 +23,7 @@ class PickExecutor:
         self.cup, self.can_g = model.geom("cup").id, model.geom("can").id
         self.allowed = {frozenset((self.cup, self.can_g))}
         self.on_frame, self._k = None, 0
+        self.tcp = model.site("tcp").id
 
     def _step(self):
         mujoco.mj_step(self.m, self.d)
@@ -100,7 +101,19 @@ class PickExecutor:
         if r:
             return out(False, r)
         if not self._touching():
-            return out(False, "no_contact")
+            res = out(False, "no_contact")
+            tcp = d.site_xpos[self.tcp]
+            z_tool = d.site_xmat[self.tcp].reshape(3, 3)[:, 2]
+            res["debug"] = {
+                "tcp_err_mm": round(float(np.linalg.norm(tcp - p_in) * 1e3), 2),       # vs commanded point
+                "tcp_short_of_surface_mm": round(float((p - tcp) @ a * 1e3), 2),         # >0: stopped before p
+                "tool_z_vs_approach_deg": round(float(np.degrees(np.arccos(np.clip(z_tool @ a, -1, 1)))), 2),
+                "track_err_rad": round(float(np.abs(d.ctrl[self.arm.act] - d.qpos[self.arm.qadr]).max()), 4),
+                "cup_contacts": [(self.m.geom(c.geom2 if c.geom1 == self.cup else c.geom1).name or "?",
+                                  round(float(c.dist * 1e3), 2))
+                                 for c in (d.contact[i] for i in range(d.ncon)) if self.cup in (c.geom1, c.geom2)],
+            }
+            return res
         # 4) lift straight up, keeping the cup orientation
         p_up = p_in + np.array([0.0, 0.0, e["lift"]])
         L = self._line(W[-1], p_in, p_up, a, x_t, e["lift_wp"])
