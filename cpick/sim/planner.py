@@ -61,7 +61,8 @@ class PickPlanner:
                             stage = 3
                             if not hits:
                                 return {"ok": True, "q_pre": q_pre, "q_contact": q_c, "seed": name, "spin": k,
-                                        "attempts": attempts, "err_mm": ep * 1e3, "err_deg": float(np.degrees(ea))}
+                                        "x_t": x_t, "attempts": attempts,
+                                        "err_mm": ep * 1e3, "err_deg": float(np.degrees(ea))}
                 if stage > best_stage:
                     best_stage, best_hits = stage, hits
         return {"ok": False, "reason": STAGES[best_stage], "hits": best_hits, "attempts": attempts}

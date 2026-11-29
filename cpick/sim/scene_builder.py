@@ -52,9 +52,9 @@ def _add_ur5e(root, world, cfg):
         root.append(el)
 
     # Suction tool on the flange: shaft + cup; tcp site at the cup face, +z = approach direction.
-    t, cup_r = a["tool"], cfg["suction"]["cup_radius"]
+    t, s, cup_r = a["tool"], a["suction"], cfg["suction"]["cup_radius"]
     w3 = next(b for b in mount.iter("body") if b.get("name") == "wrist_3_link")
-    site = next(s for s in w3.iter("site") if s.get("name") == "attachment_site")
+    site = next(si for si in w3.iter("site") if si.get("name") == "attachment_site")
     tool = ET.SubElement(w3, "body", name="tool", childclass="main",          # escape Menagerie's childclass
                          pos=site.get("pos", "0 0 0"), quat=site.get("quat", "1 0 0 0"))
     shaft = t["length"] - t["cup_len"]
@@ -62,9 +62,11 @@ def _add_ur5e(root, world, cfg):
                   size=_v([t["shaft_radius"], shaft / 2]), pos=_v([0, 0, shaft / 2]), rgba="0.6 0.6 0.6 1")
     ET.SubElement(tool, "geom", name="cup", type="cylinder", group="2", mass="0.02",
                   size=_v([cup_r, t["cup_len"] / 2]), pos=_v([0, 0, shaft + t["cup_len"] / 2]),
-                  rgba="0.1 0.1 0.1 1")
+                  margin=str(s["margin"]), gap=str(s["margin"]), rgba="0.1 0.1 0.1 1")
     ET.SubElement(tool, "site", name="tcp", pos=_v([0, 0, t["length"]]))
-
+    act = ET.SubElement(root, "actuator")
+    ET.SubElement(act, "adhesion", name="suction", body="tool", ctrlrange="0 1", gain=str(s["force"]))
+    
     # MuJoCo skips parent-child contacts (tool vs wrist_3) but not grandparent ones; a rigidly mounted
     # tool cannot legitimately collide with its own wrist, so exclude that pair explicitly.
     contact = ET.SubElement(root, "contact")

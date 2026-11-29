@@ -18,19 +18,23 @@ class Arm:
         self.home = np.asarray(cfg["arm"]["home_q"], float)
         mount = model.body("ur5e_mount").id
         self.geoms = np.flatnonzero(model.body_rootid[model.geom_bodyid] == mount)
+        self._set = set(self.geoms.tolist())
 
     def set_home(self, data):
-        """Place AND hold: position actuators target the same pose, so the arm stays put while the can settles."""
+        """Place AND hold: position actuators target the same pose, so the arm stays put."""
         data.qpos[self.qadr] = self.home
         data.qvel[self.dadr] = 0.0
         data.ctrl[self.act] = self.home
 
-    def scene_contacts(self, data, allowed=()):
-        """Contacts between arm/tool geoms and anything else, minus explicitly allowed geom pairs."""
-        arm = set(self.geoms.tolist())
+    def scene_contacts(self, data, allowed=(), max_dist=0.0):
+        """Arm/tool-vs-scene contacts that actually touch (dist <= max_dist), minus allowed geom pairs.
+        The cup has a contact margin for adhesion, so near-misses are reported by MuJoCo; ignore them."""
         hits = []
         for i in range(data.ncon):
-            g1, g2 = data.contact[i].geom1, data.contact[i].geom2
-            if (g1 in arm) != (g2 in arm) and frozenset((g1, g2)) not in allowed:
+            c = data.contact[i]
+            if c.dist > max_dist:
+                continue
+            g1, g2 = c.geom1, c.geom2
+            if (g1 in self._set) != (g2 in self._set) and frozenset((g1, g2)) not in allowed:
                 hits.append((g1, g2))
         return hits
