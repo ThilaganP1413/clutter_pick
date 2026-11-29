@@ -105,6 +105,11 @@ def main():
         ts = [r["t_conv_contact"] for r in tried if "t_conv_contact" in r]
         if ts:
             print(f"      settle at contact p50/max: {np.median(ts):.2f}/{max(ts):.2f} s")
+        held = sum(r.get("held", False) for r in tried)
+        rise = sum(r.get("rise_ok", False) for r in tried)
+        rot = [r["can_rot_deg"] for r in tried if "can_rot_deg" in r]
+        print(f"      held {held}/{len(tried)}  rise>=8cm {rise}/{len(tried)}"
+              + (f"  can rotation p50/max {np.median(rot):.0f}/{max(rot):.0f} deg" if rot else ""))
 
 
 if __name__ == "__main__":

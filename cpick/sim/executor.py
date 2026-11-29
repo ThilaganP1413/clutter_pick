@@ -81,6 +81,16 @@ class PickExecutor:
                 return True
         return False
 
+    def _can_touches_scene(self):
+        """True if the can touches anything other than the arm/tool (bin, table)."""
+        for i in range(self.d.ncon):
+            c = self.d.contact[i]
+            if self.can_g in (c.geom1, c.geom2) and c.dist < 1e-3:
+                other = c.geom2 if c.geom1 == self.can_g else c.geom1
+                if other not in self.arm._set:
+                    return True
+        return False
+
     def _debug(self, p, p_in, a):
         d = self.d
         tcp = d.site_xpos[self.tcp]
@@ -110,6 +120,7 @@ class PickExecutor:
         d.ctrl[self.suction] = 0.0
         mujoco.mj_forward(self.m, d)
         z0 = d.xipos[self.can_b][2]
+        R0 = d.xmat[self.can_b].reshape(3, 3).copy()
         info = {"plan_attempts": plan["attempts"]}
 
         def out(ok, reason):
@@ -155,8 +166,17 @@ class PickExecutor:
         r = self._follow(L[-1:].repeat(2, 0), e["hold_s"], "hold", smooth=False)
         if r:
             return out(False, r)
-        rise = d.xipos[self.can_b][2] - z0
-        res = out(rise >= e["success_rise"], "ok" if rise >= e["success_rise"] else "slip")
-        if not res["ok"]:
-            res["debug"] = self._debug(p, p_in, a)
-        return res
+        attached, on_scene = self._touching(), self._can_touches_scene()
+        held = attached and not on_scene
+        rise = float(d.xipos[self.can_b][2] - z0)
+        R1 = d.xmat[self.can_b].reshape(3, 3)
+        info["held"], info["rise_ok"] = held, rise >= e["success_rise"]
+        info["can_rot_deg"] = float(np.degrees(np.arccos(np.clip((np.trace(R0.T @ R1) - 1) / 2, -1, 1))))
+        ok = held if e["success"] == "held" else info["rise_ok"]
+        if ok:
+            return out(True, "ok")
+        if not attached:
+            return out(False, "dropped")
+        if on_scene:
+            return out(False, "dragging")
+        return out(False, "dangling")
