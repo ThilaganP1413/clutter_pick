@@ -90,7 +90,8 @@ def main():
                 res = ex.execute(can_q, r.point, r.approach)
                 row.update(exec_ok=bool(res["ok"]), reason=res["reason"],
                            reachable=not res["reason"].startswith("unreachable"),
-                           can_rot_deg=res.get("can_rot_deg"), rise_ok=res.get("rise_ok"))
+                           can_rot_deg=res.get("can_rot_deg"), rise_ok=res.get("rise_ok"),
+                           hits=res.get("hits", []))
             rows.append(row)
     env.close()
 
@@ -118,6 +119,8 @@ def main():
             print(f"  {kind:11s} n={len(sub):3d} ray OK {sum(r['ray_ok'] for r in sub):3d}  "
                   f"reachable {sum(r['reachable'] for r in sub):3d}  arm OK {sum(r['exec_ok'] for r in sub):3d}"
                   + (f"  rot p50 {np.median(rot):.0f} deg" if rot else ""))
+    print("collision pairs (ray OK, arm FAIL):",
+        Counter(h for r in reach if r["ray_ok"] and not r["exec_ok"] for h in r.get("hits", [])).most_common(8))
 
     out = ROOT / "outputs" / "m8"
     out.mkdir(parents=True, exist_ok=True)

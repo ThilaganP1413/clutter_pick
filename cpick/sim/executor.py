@@ -26,6 +26,8 @@ class PickExecutor:
         self.cup, self.can_g = model.geom("cup").id, model.geom("can").id
         self.allowed = {frozenset((self.cup, self.can_g))}
         self.on_frame, self._k = None, 0
+        self.allowed_carry = {frozenset((int(g), self.can_g)) for g in arm.geoms}
+        self.last_hits = []
 
     def _step(self):
         mujoco.mj_step(self.m, self.d)
@@ -33,16 +35,16 @@ class PickExecutor:
         if self.on_frame is not None and self._k % self.e["frame_every"] == 0:
             self.on_frame(self.d)
 
-    def _follow(self, W, duration, phase, smooth=True):
-        """Track joint waypoints with the position servos; stop at the first arm-vs-scene collision."""
+    def _follow(self, W, duration, phase, smooth=True, allowed=None):
+        allowed = self.allowed if allowed is None else allowed
         n = max(1, int(round(duration / self.dt)))
         for k in range(1, n + 1):
             s = k / n
             if smooth:
-                s = s * s * (3 - 2 * s)                    # smoothstep: zero velocity at both ends
+                s = s * s * (3 - 2 * s)
             self.d.ctrl[self.arm.act] = _interp(W, s)
             self._step()
-            if self.arm.scene_contacts(self.d, self.allowed):
+            if self._collided(allowed):
                 return f"collision_{phase}"
         return None
 
@@ -56,12 +58,22 @@ class PickExecutor:
         calm = 0
         for k in range(1, limit + 1):
             self._step()
-            if self.arm.scene_contacts(d, self.allowed):
+            if self._collided(self.allowed):
                 return f"collision_{phase}", k * self.dt
             calm = calm + 1 if np.abs(d.qvel[self.arm.dadr]).max() < e["converge_vel"] else 0
             if calm >= need:
                 return None, k * self.dt
         return f"timeout_{phase}", limit * self.dt
+
+    def _collided(self, allowed):
+        """True on an arm-vs-scene contact not in `allowed`; records the pairs in self.last_hits."""
+        hits = self.arm.scene_contacts(self.d, allowed)
+        if hits:
+            name = lambda g: self.m.geom(g).name or self.m.body(self.m.geom_bodyid[g]).name
+            self.last_hits = sorted({f"{self.m.body(self.m.geom_bodyid[a]).name}->{name(b)}"
+                                     for a, b in ((g1, g2) if g1 in self.arm._set else (g2, g1)
+                                                  for g1, g2 in hits)})
+        return bool(hits)
 
     def _line(self, q0, p0, p1, a, x_t, n_wp):
         """Joint waypoints for a straight Cartesian tcp line p0 -> p1 at fixed tool orientation."""
@@ -110,6 +122,7 @@ class PickExecutor:
         Returns dict(ok, reason, rise_m, plan_attempts, t_conv_swing, t_conv_contact[, debug])."""
         e, d = self.e, self.d
         self.on_frame, self._k = on_frame, 0
+        self.last_hits = []
         plan = self.planner.plan(p, a, can_q)
         if not plan["ok"]:
             return {"ok": False, "reason": "unreachable_" + plan["reason"], "rise_m": 0.0,
@@ -124,7 +137,8 @@ class PickExecutor:
         info = {"plan_attempts": plan["attempts"]}
 
         def out(ok, reason):
-            return {"ok": ok, "reason": reason, "rise_m": float(d.xipos[self.can_b][2] - z0), **info}
+            return {"ok": ok, "reason": reason, "rise_m": float(d.xipos[self.can_b][2] - z0),
+                    "hits": list(self.last_hits), **info}
 
         x_t = plan["x_t"]
         p_pre, p_in = p - self.planner.pre * a, p + e["press"] * a
@@ -159,11 +173,11 @@ class PickExecutor:
         L = self._line(W[-1], p_in, p_up, a, x_t, e["lift_wp"])
         if L is None:
             return out(False, "ik_lift")
-        r = self._follow(L, e["lift_s"], "lift")
+        r = self._follow(L, e["lift_s"], "lift", allowed=self.allowed_carry)
         if r:
             return out(False, r)
         # 5) hold (also lets the lagging servos complete the lift)
-        r = self._follow(L[-1:].repeat(2, 0), e["hold_s"], "hold", smooth=False)
+        r = self._follow(L[-1:].repeat(2, 0), e["hold_s"], "hold", smooth=False, allowed=self.allowed_carry)
         if r:
             return out(False, r)
         attached, on_scene = self._touching(), self._can_touches_scene()

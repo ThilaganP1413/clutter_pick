@@ -34,6 +34,8 @@ arm:
     hold_s: 1.0               # also lets the lagging servos finish the lift (5 tau)
     success_rise: 0.08
     frame_every: 25
+    lift: 0.20
+    lift_s: 1.5
 
 bin:
   inner_size: [0.40, 0.30]      # inner floor extents x, y
