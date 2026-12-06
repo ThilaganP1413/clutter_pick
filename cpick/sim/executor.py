@@ -15,19 +15,26 @@ def _interp(W, s):
 
 
 class PickExecutor:
-    def __init__(self, model, arm, ik, planner, cfg):
+    def __init__(self, model, arm, ik, planner, cfg, cans=("can",)):
+        """cans: object names, as in PickPlanner. execute(..., target=k) picks cans[k]."""
         self.m, self.arm, self.ik, self.planner = model, arm, ik, planner
         self.d = mujoco.MjData(model)
         self.e, self.dt = cfg["arm"]["exec"], model.opt.timestep
         self.suction = model.actuator("suction").id
         self.tcp = model.site("tcp").id
-        self.can_b = model.body("can").id
-        self.can_qa = model.jnt_qposadr[model.joint("can_free").id]
-        self.cup, self.can_g = model.geom("cup").id, model.geom("can").id
-        self.allowed = {frozenset((self.cup, self.can_g))}
+        self.cans_b = [model.body(c).id for c in cans]
+        self.cans_qa = [model.jnt_qposadr[model.joint(f"{c}_free").id] for c in cans]
+        self.cans_g = [model.geom(c).id for c in cans]
+        self.cup = model.geom("cup").id
         self.on_frame, self._k = None, 0
-        self.allowed_carry = {frozenset((int(g), self.can_g)) for g in arm.geoms}
         self.last_hits = []
+        self._target(0)
+
+    def _target(self, k):
+        """Select the can being picked: the cup may touch only it, and while carrying, the arm may touch it."""
+        self.can_b, self.can_g = self.cans_b[k], self.cans_g[k]
+        self.allowed = {frozenset((self.cup, self.can_g))}
+        self.allowed_carry = {frozenset((int(g), self.can_g)) for g in self.arm.geoms}
 
     def _step(self):
         mujoco.mj_step(self.m, self.d)
@@ -117,19 +124,22 @@ class PickExecutor:
                              for c in (d.contact[i] for i in range(d.ncon)) if self.cup in (c.geom1, c.geom2)],
         }
 
-    def execute(self, can_q, p, a, on_frame=None):
-        """can_q: can freejoint qpos from the arm-free scene; p: contact point; a: unit approach (into surface).
+    def execute(self, can_q, p, a, on_frame=None, target=0):
+        """can_q: freejoint qpos of every can from the arm-free scene, (7,) or (N, 7); p: contact point;
+        a: unit approach (into surface); target: index of the can being picked.
         Returns dict(ok, reason, rise_m, plan_attempts, t_conv_swing, t_conv_contact[, debug])."""
         e, d = self.e, self.d
         self.on_frame, self._k = on_frame, 0
         self.last_hits = []
-        plan = self.planner.plan(p, a, can_q)
+        self._target(target)
+        plan = self.planner.plan(p, a, can_q, target)
         if not plan["ok"]:
             return {"ok": False, "reason": "unreachable_" + plan["reason"], "rise_m": 0.0,
                     "plan_attempts": plan["attempts"]}
         mujoco.mj_resetData(self.m, d)
         self.arm.set_home(d)
-        d.qpos[self.can_qa:self.can_qa + 7] = can_q
+        for qa, q7 in zip(self.cans_qa, np.reshape(can_q, (-1, 7))):
+            d.qpos[qa:qa + 7] = q7
         d.ctrl[self.suction] = 0.0
         mujoco.mj_forward(self.m, d)
         z0 = d.xipos[self.can_b][2]
