@@ -31,6 +31,8 @@ def main():
     p.add_argument("--split", default="val", choices=["val", "test"])
     p.add_argument("--n", type=int, default=20, help="number of scenes from the split")
     p.add_argument("--policies", default="heuristic,heuristic_v2,random")
+    p.add_argument("--ckpt", default=None, help="PPO checkpoint for the 'ppo' policy (argmax picks)")
+    p.add_argument("--device", default="cuda")
     args = p.parse_args()
 
     from cpick.config import load_config
@@ -62,6 +64,17 @@ def main():
         return int(i) * GRID + int(j)
 
     policies = {"heuristic": (heuristic, True), "heuristic_v2": (heuristic_v2, True), "random": (random, False)}
+    if "ppo" in args.policies.split(","):
+        import torch
+        from cpick.models.picknet import PickNet
+        from cpick.rl.ppo import act
+        net = PickNet().to(args.device).eval()
+        net.load_state_dict(torch.load(args.ckpt, map_location=args.device)["net"])
+
+        @torch.no_grad()
+        def ppo(obs, rng):
+            return act(net, obs["depth"], obs["mask"], args.device, greedy=True)[0]
+        policies["ppo"] = (ppo, True)
     report = {"split": args.split, "n_scenes": len(seeds), "n_cans": env.n, "git": git_state(), "policies": {}}
     for name in args.policies.split(","):
         policy, deterministic = policies[name]
@@ -96,6 +109,8 @@ def main():
                "pick_success_per_step": picks / max(steps, 1), "stuck_scenes": sum(r["stuck"] for r in rows),
                "no_candidate_scenes": sum(r["no_candidate"] for r in rows), "reasons": dict(reasons),
                "step_success_by_cans_left": step_rate, "wall_s": time.perf_counter() - t0, "scenes": rows}
+        if name == "ppo":
+            res["ckpt"] = str(Path(args.ckpt).resolve())
         report["policies"][name] = res
         print(f"{name:9s}: cleared {k}/{len(rows)} = {k / len(rows):.1%} [{lo:.1%}, {hi:.1%}], mean picks "
               f"{picks / len(rows):.2f}/{env.n}, success per step {picks / max(steps, 1):.1%}, "
