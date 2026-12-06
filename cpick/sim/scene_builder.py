@@ -77,17 +77,24 @@ def _add_ur5e(root, world, cfg):
         body.set("gravcomp", "1")
 
 
-def build_scene_xml(cfg, with_can=False, with_arm=False):
+def build_scene_xml(cfg, with_can=False, with_arm=False, n_cans=0):
+    """with_can: legacy single body 'can' (M2-M8). n_cans > 0: bodies can_0..can_{n-1} for clutter (M9+).
+    Clutter cans compile at the legacy can position, so stat.extent (camera near/far) matches M2-M8;
+    ClutterDropper parks them at runtime."""
+    assert not (with_can and n_cans), "with_can and n_cans are mutually exclusive"
     t, b, c, dc = cfg["table"], cfg["bin"], cfg["camera"], cfg["debug_camera"]
 
     root = ET.Element("mujoco", model="clutter_bin")
     ET.SubElement(root, "compiler", angle="radian", autolimits="true")   # scene itself uses no angles
-    ET.SubElement(root, "option", timestep=str(cfg["physics"]["timestep"]))
+    option = ET.SubElement(root, "option", timestep=str(cfg["physics"]["timestep"]))
+    if n_cans:
+        for k, v in cfg["clutter"]["physics"].items():
+            option.set(k, str(v))
     visual = ET.SubElement(root, "visual")
     ET.SubElement(visual, "global", offwidth="1280", offheight="960")
     ET.SubElement(visual, "quality", offsamples="0")                     # MSAA depth resolve is driver-defined
 
-    if with_can:
+    if with_can or n_cans:
         cc = cfg["can"]
         asset = ET.SubElement(root, "asset")
         ET.SubElement(asset, "mesh", name="can_mesh", file=str(ROOT / cc["mesh"]), inertia="exact")
@@ -129,6 +136,14 @@ def build_scene_xml(cfg, with_can=False, with_arm=False):
         can = ET.SubElement(world, "body", name="can", pos=_v([x, y, b["floor_thickness"]]))
         ET.SubElement(can, "freejoint", name="can_free")
         ET.SubElement(can, "geom", name="can", type="mesh", mesh="can_mesh",
+                      mass=str(cc["mass"]), rgba=_v(cc["rgba"]),
+                      condim=str(cc["condim"]), friction=_v(cc["friction"]))
+
+    for k in range(n_cans):
+        x, y = cc["init_xy"]
+        can = ET.SubElement(world, "body", name=f"can_{k}", pos=_v([x, y, b["floor_thickness"]]))
+        ET.SubElement(can, "freejoint", name=f"can_{k}_free")
+        ET.SubElement(can, "geom", name=f"can_{k}", type="mesh", mesh="can_mesh",
                       mass=str(cc["mass"]), rgba=_v(cc["rgba"]),
                       condim=str(cc["condim"]), friction=_v(cc["friction"]))
 

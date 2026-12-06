@@ -34,8 +34,6 @@ arm:
     hold_s: 1.0               # also lets the lagging servos finish the lift (5 tau)
     success_rise: 0.08
     frame_every: 25
-    lift: 0.20
-    lift_s: 1.5
 
 bin:
   inner_size: [0.40, 0.30]      # inner floor extents x, y
@@ -65,6 +63,19 @@ can:
   rgba: [0.75, 0.10, 0.10, 1.0]
   condim: 6                          # torsional + rolling friction
   friction: [1.0, 0.005, 0.0001]     # slide, torsion, rolling [m]
+
+clutter:
+  n_cans: 6
+  max_steps_factor: 2                # episode cap = 2 x n_cans steps (CODs)
+  xy_range: [0.06, 0.04]             # COM x, y drop region; tighter than reset.xy_range so cans pile up
+  drop_clear: 0.01                   # gap between bounding spheres of the new can and nearby cans [m]
+  park: [2.0, 0.0, -0.5]             # parked cans: off-camera, contacts off, gravcomp on
+  park_dx: 0.2                       # spacing between park slots along x [m]
+  physics:                           # clutter models only (n_cans > 0); M2-M8 single-can physics untouched
+    cone: elliptic                   # with impratio > 1: stops can-can soft-contact creep (M9: 7.8 -> 2.5 mm / 3 s)
+    impratio: 10
+  settle:                            # overrides reset.settle for clutter: 0.4 mm/s, consistent with the 5 mm / 3 s
+    max_disp: 0.0001                 # drift gate (reset's 1.6 mm/s let marginal stacks creep, then slip)
 
 reset:
   drop_z: 0.15                       # COM height at release [m]
