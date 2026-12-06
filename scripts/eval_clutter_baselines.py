@@ -35,6 +35,14 @@ def main():
     p.add_argument("--device", default="cuda")
     args = p.parse_args()
 
+    net = None
+    if "ppo" in args.policies.split(","):                       # torch + CUDA before MuJoCo/EGL (as train_clutter.py);
+        import torch                                             # the reverse order segfaults on train4060
+        from cpick.models.picknet import PickNet
+        from cpick.rl.ppo import act
+        net = PickNet().to(args.device).eval()
+        net.load_state_dict(torch.load(args.ckpt, map_location=args.device)["net"])
+
     from cpick.config import load_config
     cfg = load_config(str(ROOT / "configs" / "scene.yaml"))
     if cfg["render"]["gl_backend"]:
@@ -64,13 +72,7 @@ def main():
         return int(i) * GRID + int(j)
 
     policies = {"heuristic": (heuristic, True), "heuristic_v2": (heuristic_v2, True), "random": (random, False)}
-    if "ppo" in args.policies.split(","):
-        import torch
-        from cpick.models.picknet import PickNet
-        from cpick.rl.ppo import act
-        net = PickNet().to(args.device).eval()
-        net.load_state_dict(torch.load(args.ckpt, map_location=args.device)["net"])
-
+    if net is not None:
         @torch.no_grad()
         def ppo(obs, rng):
             return act(net, obs["depth"], obs["mask"], args.device, greedy=True)[0]
